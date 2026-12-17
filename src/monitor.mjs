@@ -391,8 +391,17 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
       await send(msg, { title: `${promo ? '🔥 PROMOÇÃO' : 'Preço bom'} ida e volta: ${nome(origem)} ⇄ ${nome(novos[0].city)} ${brl(novos[0].price)}`, priority: promo ? 5 : 4, tags: promo ? 'rotating_light,airplane' : 'airplane', click: linkIdaVolta(origem, novos[0].city, novos[0].date, novos[0].volta) });
     } else log('Nada abaixo do alvo (ou já avisado).');
     if (env.GITHUB_STEP_SUMMARY) {
-      fs.appendFileSync(env.GITHUB_STEP_SUMMARY, [`## ${nome(origem)} · ida e volta direto (${noites} noites)`, '', '| Cidade | Ida | Volta | Preço |', '|---|---|---|---|',
-        ...lista.slice(0, 8).map((x) => `| ${nome(x.city)} | ${fmtData(x.date)} | ${fmtData(x.volta)} | ${brl(x.price)} |`), '', `Buscas usadas no mês: ${budget.usadas}/${budget.limite}`].join('\n') + '\n');
+      const linhas = [`## ${nome(origem)} · ida e volta direto (${noites} noites)`, '', `Ida entre ${fmtData(config.ida.de)} e ${fmtData(config.ida.ate)} · 5 mais baratas de cada cidade`, ''];
+      for (const city of config.destinos) {
+        const doCity = lista.filter((x) => x.city === city);
+        linhas.push(`### ${nome(city)}`);
+        if (!doCity.length) { linhas.push('', '_Sem resultados nesta busca._', ''); continue; }
+        const precos = doCity.map((x) => x.price);
+        linhas.push('', `${doCity.length} dias com preço · de ${brl(Math.min(...precos))} a ${brl(Math.max(...precos))}`, '', '| Ida | Volta | Preço |', '|---|---|---|',
+          ...doCity.slice(0, 5).map((x) => `| ${fmtData(x.date)} | ${fmtData(x.volta)} | ${brl(x.price)} |`), '');
+      }
+      linhas.push(`Buscas usadas no mês: ${budget.usadas}/${budget.limite}`);
+      fs.appendFileSync(env.GITHUB_STEP_SUMMARY, linhas.join('\n') + '\n');
     }
     await aviso80();
     save();
