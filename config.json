@@ -12,6 +12,9 @@
     "dias_min": 11,
     "dias_max": 15
   },
+  "ida_e_volta": {
+    "noites": 13
+  },
   "adultos": 1,
   "origens": {
     "CWB": {
@@ -26,6 +29,10 @@
           "promo": 2000
         },
         "total": {
+          "bom": 4300,
+          "promo": 3800
+        },
+        "ida_e_volta": {
           "bom": 4300,
           "promo": 3800
         }

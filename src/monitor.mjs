@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { oneWayUrl } from './gflights.mjs';
+import { oneWayUrl, googleFlightsUrl } from './gflights.mjs';
 import { notify } from './notify.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -58,17 +58,18 @@ export class KeyPool {
 }
 
 /** Uma busca no calendário do Google Flights (só ida): devolve { 'YYYY-MM-DD': preço }. */
-export async function calendario({ from, to, start, end, adults, pool, budget, log, fetchImpl = fetch }) {
+export async function calendario({ from, to, start, end, adults, pool, budget, log, fetchImpl = fetch, noites = null }) {
   if (!budget.pode(1)) throw new Error(`limite mensal de buscas atingido (${budget.usadas}/${budget.limite})`);
   for (;;) {
     const k = pool.atual();
     if (!k) throw new Error('nenhuma chave da SerpApi com buscas disponíveis (run out of searches)');
     const params = new URLSearchParams({
-      engine: 'google_flights_calendar', type: '2',
+      engine: 'google_flights_calendar', type: noites ? '1' : '2',
       departure_id: from, arrival_id: to,
       date_range_start: start, date_range_end: end,
       currency: 'BRL', gl: 'br', hl: 'en', adults: String(adults), api_key: k.key,
     });
+    if (noites) params.set('round_trip_days', String(noites));
     const res = await fetchImpl(`https://serpapi.com/search.json?${params}`, { signal: AbortSignal.timeout(120_000) });
     const data = await res.json().catch(() => ({}));
     if (data.error && ERRO_CHAVE.test(data.error)) { pool.descartar(k, data.error, log); continue; }
@@ -78,7 +79,9 @@ export async function calendario({ from, to, start, end, adults, pool, budget, l
     if (!res.ok) throw new Error(`SerpApi respondeu ${res.status}`);
     const out = {};
     for (const p of data.prices || []) {
-      if (p?.outbound_date && typeof p.price === 'number' && p.price > 0) out[p.outbound_date] = p.price;
+      if (!(p?.outbound_date && typeof p.price === 'number' && p.price > 0)) continue;
+      // ida e volta: guarda também a data de volta; só ida: só o preço
+      out[p.outbound_date] = noites ? { price: p.price, volta: p.return_date || addDays(p.outbound_date, noites) } : p.price;
     }
     return out;
   }
@@ -158,8 +161,40 @@ export function escolherAlertas({ origem, ida, volta, combos, alvos, state, real
   for (const x of ordenar(volta)) checa(`${origem}|volta|${x.date}`, x.price, alvos.volta, x, novos.volta);
   for (const c of combos) checa(`${origem}|total|${c.ida}|${c.volta}`, c.total, alvos.total, c, novos.total);
   // limpa avisos antigos dessa origem que não apareceram mais
-  for (const k of Object.keys(state.alertados)) if (k.startsWith(`${origem}|`) && !vistos.has(k)) delete state.alertados[k];
+  for (const k of Object.keys(state.alertados)) if (k.startsWith(`${origem}|`) && !k.includes('|rt|') && !vistos.has(k)) delete state.alertados[k];
   return novos;
+}
+
+/** Ida e volta direto (mesma reserva): escolhe o que avisar, sem repetir. */
+export function alertasIdaVolta({ origem, rt, alvo, state, realertar }) {
+  state.alertados ??= {};
+  const novos = [];
+  const vistos = new Set();
+  const lista = Object.entries(rt).flatMap(([city, dias]) => Object.entries(dias).map(([date, v]) => ({ city, date, ...v }))).sort((a, b) => a.price - b.price);
+  for (const x of lista) {
+    const key = `${origem}|rt|${x.city}|${x.date}`;
+    vistos.add(key);
+    if (x.price > alvo.bom) { delete state.alertados[key]; continue; }
+    const ultimo = state.alertados[key];
+    if (ultimo == null || x.price <= ultimo - realertar) { novos.push({ ...x, promo: x.price <= alvo.promo }); state.alertados[key] = x.price; }
+  }
+  for (const k of Object.keys(state.alertados)) if (k.startsWith(`${origem}|rt|`) && !vistos.has(k)) delete state.alertados[k];
+  return { novos, lista };
+}
+
+export const linkIdaVolta = (origem, city, ida, volta) => googleFlightsUrl([{ from: origem, to: city, date: ida }, { from: city, to: origem, date: volta }]);
+
+export function montarAlertaIdaVolta({ origem, novos, noites, separados }) {
+  if (!novos.length) return null;
+  const promo = novos.some((x) => x.promo);
+  const linhas = novos.slice(0, 4).map((x, i) => {
+    const sep = separados?.(x);
+    const comp = sep ? ` (comprando separado: ${brl(sep)})` : '';
+    const l = `${x.promo ? '🔥 ' : '• '}${nome(origem)} ⇄ ${nome(x.city)}: ida ${fmtData(x.date)}, volta ${fmtData(x.volta)} · *${brl(x.price)}*${comp}`;
+    return i === 0 ? `${l}\n  ${linkIdaVolta(origem, x.city, x.date, x.volta)}` : l;
+  });
+  const extra = novos.length > 4 ? `\n  (+${novos.length - 4} datas abaixo do alvo)` : '';
+  return [`✈️ *${promo ? 'PROMOÇÃO' : 'Preço bom'}* · ida e volta direto (mesma reserva, ${noites} noites)`, linhas.join('\n') + extra, 'Confira no Google Flights antes de comprar: o preço muda rápido.'].join('\n\n');
 }
 
 function linhaTrecho(kind, origem, x, destinos, comLink) {
@@ -193,8 +228,9 @@ function resumoOrigem(origem, snap) {
     `*Saindo de ${nome(origem)}* (atualizado ${snap.quando.slice(8, 10)}/${snap.quando.slice(5, 7)})`,
     `Ida mais barata: ${top(snap.idaTop)}`,
     `Volta mais barata: ${top(snap.voltaTop)}`,
-    b ? `Melhor ida + volta: *${brl(b.total)}* (ida ${fmtData(b.ida)} + volta ${fmtData(b.volta)}, ${b.noites} noites)` : 'Melhor ida + volta: —',
-  ].join('\n');
+    b ? `Melhor ida + volta (separados): *${brl(b.total)}* (ida ${fmtData(b.ida)} + volta ${fmtData(b.volta)}, ${b.noites} noites)` : 'Melhor ida + volta (separados): —',
+    snap.idaVoltaDireto?.length ? `Ida e volta direto mais barata: *${brl(snap.idaVoltaDireto[0].price)}* (${nome(snap.idaVoltaDireto[0].city)}, ida ${fmtData(snap.idaVoltaDireto[0].date)}, volta ${fmtData(snap.idaVoltaDireto[0].volta)})` : null,
+  ].filter(Boolean).join('\n');
 }
 
 export function montarResumo(state, config, quota, now = new Date(), limite = null) {
@@ -260,10 +296,11 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
   const oc = config.origens[origem];
   if (!oc) throw new Error(`Origem ${origem} não está no config.json`);
   const trechos = (arg('--trechos') || 'ambos').toLowerCase();
+  const direto = trechos === 'idavolta';
   const buscaIda = trechos === 'ida' || trechos === 'ambos';
   const buscaVolta = trechos === 'volta' || trechos === 'ambos';
   const porTrecho = state.combinado === false ? config.destinos.length : 1;
-  const precisa = (buscaIda ? porTrecho : 0) + (buscaVolta ? porTrecho : 0);
+  const precisa = direto ? config.destinos.length : (buscaIda ? porTrecho : 0) + (buscaVolta ? porTrecho : 0);
 
   // Ritmo do mês: não deixa gastar antes da hora (sobra margem para testes manuais).
   {
@@ -289,24 +326,72 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
 
   const budget = new Budget(state, limite, now);
   const ctx = { state, log, api: { adults: config.adultos || 1, pool, budget, log, fetchImpl: fetchSerp } };
+  // Aviso (1x por mês) quando o uso passa de 80% do limite, só para ter noção.
+  const aviso80 = async () => {
+    const mes = mesAtual(now);
+    const pct = budget.usadas / budget.limite;
+    if (pct >= 0.8 && state.aviso_80 !== mes) {
+      state.aviso_80 = mes;
+      const saldos = pool.keys.map((k) => `${k.nome}: ${k.left ?? '?'}`).join(' · ');
+      await send(`📈 O monitor já usou ${budget.usadas} de ${budget.limite} buscas deste mês (${Math.round(pct * 100)}%).\n\nSaldo na SerpApi: ${saldos}.\n\nNada a fazer: se chegar no limite, ele para sozinho e volta no mês seguinte.`, { title: 'Monitor de passagens: 80% das buscas do mês', priority: 3, tags: 'chart_with_upwards_trend' });
+    }
+  };
+
   const voltaDe = addDays(config.ida.de, config.volta.dias_min);
   const voltaAte = addDays(config.ida.ate, config.volta.dias_max);
 
   // Preços completos guardados: um trecho buscado agora + o outro da última busca.
   state.precos ??= {};
   const guardado = (state.precos[origem] ??= {});
-  try {
-    if (buscaIda) { guardado.ida = await buscarPeriodo({ kind: 'ida', origem, destinos: config.destinos, start: config.ida.de, end: config.ida.ate, ctx }); guardado.ida_quando = now.toISOString(); }
-    if (buscaVolta) { guardado.volta = await buscarPeriodo({ kind: 'volta', origem, destinos: config.destinos, start: voltaDe, end: voltaAte, ctx }); guardado.volta_quando = now.toISOString(); }
-  } catch (e) {
+
+  const avisarErro = async (e) => {
     log(`✖ Erro nas buscas: ${e.message}`);
-    // avisa no celular no máximo 1x por dia, para você saber que parou
     const hoje = now.toISOString().slice(0, 10);
     if (state.ultimo_erro_avisado !== hoje) {
       state.ultimo_erro_avisado = hoje;
       await send(`⚠️ O monitor de passagens (${nome(origem)}) não conseguiu buscar preços: ${e.message}`, { title: 'Monitor de passagens com erro', priority: 3, tags: 'warning' });
     }
     save();
+  };
+
+  // ---- Ida e volta direto (mesma reserva), duração fixa ----
+  if (direto) {
+    const noites = config.ida_e_volta?.noites || 13;
+    const alvo = oc.alvos.ida_e_volta || oc.alvos.total;
+    const rt = {};
+    try {
+      // uma busca por cidade, cobrindo todos os dias de ida do período
+      for (const city of config.destinos) rt[city] = await calendario({ from: origem, to: city, start: config.ida.de, end: config.ida.ate, noites, ...ctx.api });
+    } catch (e) { await avisarErro(e); throw e; }
+    guardado.rt = rt; guardado.rt_quando = now.toISOString(); guardado.rt_noites = noites;
+    const { novos, lista } = alertasIdaVolta({ origem, rt, alvo, state, realertar: config.realertar_se_cair ?? 100 });
+    state.ultimo ??= {};
+    (state.ultimo[origem] ??= { quando: now.toISOString(), idaTop: [], voltaTop: [], melhorTotal: null }).idaVoltaDireto = lista.slice(0, 5);
+    state.ultimo[origem].idaVoltaDireto_quando = now.toISOString();
+    // compara com comprar separado nas mesmas datas (preços guardados das buscas de só ida/só volta)
+    const separados = (x) => {
+      const a = guardado.ida?.[x.date], b = guardado.volta?.[x.volta];
+      return a && b ? a.price + b.price : null;
+    };
+    const msg = montarAlertaIdaVolta({ origem, novos, noites, separados });
+    log(`${nome(origem)} (ida e volta direto, ${noites} noites): ${lista.length} datas com preço. Mais barata: ${lista[0] ? `${brl(lista[0].price)} (${nome(lista[0].city)}, ${fmtData(lista[0].date)})` : '—'}. Buscas no mês: ${budget.usadas}/${budget.limite}.`);
+    if (msg) {
+      const promo = novos.some((x) => x.promo);
+      await send(msg, { title: `${promo ? '🔥 PROMOÇÃO' : 'Preço bom'} ida e volta: ${nome(origem)} ⇄ ${nome(novos[0].city)} ${brl(novos[0].price)}`, priority: promo ? 5 : 4, tags: promo ? 'rotating_light,airplane' : 'airplane', click: linkIdaVolta(origem, novos[0].city, novos[0].date, novos[0].volta) });
+    } else log('Nada abaixo do alvo (ou já avisado).');
+    if (env.GITHUB_STEP_SUMMARY) {
+      fs.appendFileSync(env.GITHUB_STEP_SUMMARY, [`## ${nome(origem)} · ida e volta direto (${noites} noites)`, '', '| Cidade | Ida | Volta | Preço |', '|---|---|---|---|',
+        ...lista.slice(0, 8).map((x) => `| ${nome(x.city)} | ${fmtData(x.date)} | ${fmtData(x.volta)} | ${brl(x.price)} |`), '', `Buscas usadas no mês: ${budget.usadas}/${budget.limite}`].join('\n') + '\n');
+    }
+    await aviso80();
+    save();
+    return { origem, direto: true, lista, novos, msg };
+  }
+  try {
+    if (buscaIda) { guardado.ida = await buscarPeriodo({ kind: 'ida', origem, destinos: config.destinos, start: config.ida.de, end: config.ida.ate, ctx }); guardado.ida_quando = now.toISOString(); }
+    if (buscaVolta) { guardado.volta = await buscarPeriodo({ kind: 'volta', origem, destinos: config.destinos, start: voltaDe, end: voltaAte, ctx }); guardado.volta_quando = now.toISOString(); }
+  } catch (e) {
+    await avisarErro(e);
     throw e;
   }
   const ida = guardado.ida || {};
@@ -324,6 +409,7 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
     trechos,
   };
   state.ultimo ??= {};
+  if (state.ultimo[origem]?.idaVoltaDireto) { snap.idaVoltaDireto = state.ultimo[origem].idaVoltaDireto; snap.idaVoltaDireto_quando = state.ultimo[origem].idaVoltaDireto_quando; }
   state.ultimo[origem] = snap;
   state.historico ??= {};
   (state.historico[origem] ??= []).push({ quando: snap.quando, ida: snap.idaTop[0]?.price ?? null, volta: snap.voltaTop[0]?.price ?? null, total: snap.melhorTotal?.total ?? null });
@@ -352,16 +438,7 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
     await send(montarResumo(state, config, pool.totalLeft, now, limite), { title: 'Resumo semanal das passagens', priority: 3, tags: 'bar_chart' });
   }
 
-  // Aviso (1x por mês) quando o uso passa de 80% do limite, só para ter noção.
-  {
-    const mes = mesAtual(now);
-    const pct = budget.usadas / budget.limite;
-    if (pct >= 0.8 && state.aviso_80 !== mes) {
-      state.aviso_80 = mes;
-      const saldos = pool.keys.map((k) => `${k.nome}: ${k.left ?? '?'}`).join(' · ');
-      await send(`📈 O monitor já usou ${budget.usadas} de ${budget.limite} buscas deste mês (${Math.round(pct * 100)}%).\n\nSaldo na SerpApi: ${saldos}.\n\nNada a fazer: se chegar no limite, ele para sozinho e volta no mês seguinte.`, { title: 'Monitor de passagens: 80% das buscas do mês', priority: 3, tags: 'chart_with_upwards_trend' });
-    }
-  }
+  await aviso80();
 
   if (env.GITHUB_STEP_SUMMARY) {
     const linhas = [`## ${nome(origem)} (${trechos}) · ${now.toISOString().slice(0, 16).replace('T', ' ')} UTC`, '', '| | Dia | Preço |', '|---|---|---|',
