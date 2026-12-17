@@ -2,11 +2,13 @@ name: Monitor de passagens
 
 on:
   schedule:
-    # Horários em UTC (Brasília = UTC-3)
-    - cron: '10 11 * * *'   # 08:10 - Curitiba
-    - cron: '10 17 * * *'   # 14:10 - Curitiba
-    - cron: '10 23 * * *'   # 20:10 - Curitiba
-    - cron: '40 11 * * *'   # 08:40 - São Paulo (a cada 2 dias)
+    # Horários em UTC (Brasília = UTC-3). Só Curitiba.
+    - cron: '40 11 * * *'   # 08:40 - ida
+    - cron: '0 12 * * *'    # 09:00 - volta
+    - cron: '10 15 * * *'   # 12:10 - ida
+    - cron: '10 19 * * *'   # 16:10 - volta
+    - cron: '10 20 * * *'   # 17:10 - ida
+    - cron: '40 23 * * *'   # 20:40 - ida e volta
   workflow_dispatch:
     inputs:
       modo:
@@ -15,8 +17,9 @@ on:
         default: teste-mensagem
         options:
           - teste-mensagem
-          - curitiba
-          - sao-paulo
+          - ida
+          - volta
+          - ida-e-volta
           - resumo
 
 permissions:
@@ -43,24 +46,24 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             case "${{ inputs.modo }}" in
               teste-mensagem) echo "args=--teste" >> "$GITHUB_OUTPUT" ;;
-              curitiba)       echo "args=--origem CWB --forcar" >> "$GITHUB_OUTPUT" ;;
-              sao-paulo)      echo "args=--origem GRU --forcar" >> "$GITHUB_OUTPUT" ;;
+              ida)            echo "args=--origem CWB --trechos ida --forcar" >> "$GITHUB_OUTPUT" ;;
+              volta)          echo "args=--origem CWB --trechos volta --forcar" >> "$GITHUB_OUTPUT" ;;
+              ida-e-volta)    echo "args=--origem CWB --trechos ambos --forcar" >> "$GITHUB_OUTPUT" ;;
               resumo)         echo "args=--resumo" >> "$GITHUB_OUTPUT" ;;
             esac
-          elif [ "${{ github.event.schedule }}" = "40 11 * * *" ]; then
-            echo "args=--origem GRU" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event.schedule }}" = "10 17 * * *" ]; then
-            echo "args=--origem CWB --turno tarde" >> "$GITHUB_OUTPUT"
-          elif [ "${{ github.event.schedule }}" = "10 23 * * *" ]; then
-            echo "args=--origem CWB --turno noite" >> "$GITHUB_OUTPUT"
           else
-            echo "args=--origem CWB" >> "$GITHUB_OUTPUT"
+            case "${{ github.event.schedule }}" in
+              '0 12 * * *'|'10 19 * * *') echo "args=--origem CWB --trechos volta" >> "$GITHUB_OUTPUT" ;;
+              '40 23 * * *')              echo "args=--origem CWB --trechos ambos" >> "$GITHUB_OUTPUT" ;;
+              *)                          echo "args=--origem CWB --trechos ida" >> "$GITHUB_OUTPUT" ;;
+            esac
           fi
 
       - name: Buscar preços e avisar
         run: node src/monitor.mjs ${{ steps.modo.outputs.args }}
         env:
           SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          SERPAPI_KEY_2: ${{ secrets.SERPAPI_KEY_2 }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
           WHATSAPP_PHONE_ID: ${{ secrets.WHATSAPP_PHONE_ID }}
