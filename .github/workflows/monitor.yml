@@ -1,0 +1,83 @@
+name: Monitor de passagens
+
+on:
+  schedule:
+    # Horários em UTC (Brasília = UTC-3)
+    - cron: '10 11 * * *'   # 08:10 - Curitiba
+    - cron: '10 17 * * *'   # 14:10 - Curitiba
+    - cron: '10 23 * * *'   # 20:10 - Curitiba
+    - cron: '40 11 * * *'   # 08:40 - São Paulo (a cada 2 dias)
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: 'O que rodar'
+        type: choice
+        default: teste-mensagem
+        options:
+          - teste-mensagem
+          - curitiba
+          - sao-paulo
+          - resumo
+
+permissions:
+  contents: write
+
+concurrency:
+  group: monitor-passagens
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Escolher o que rodar
+        id: modo
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            case "${{ inputs.modo }}" in
+              teste-mensagem) echo "args=--teste" >> "$GITHUB_OUTPUT" ;;
+              curitiba)       echo "args=--origem CWB --forcar" >> "$GITHUB_OUTPUT" ;;
+              sao-paulo)      echo "args=--origem GRU --forcar" >> "$GITHUB_OUTPUT" ;;
+              resumo)         echo "args=--resumo" >> "$GITHUB_OUTPUT" ;;
+            esac
+          elif [ "${{ github.event.schedule }}" = "40 11 * * *" ]; then
+            echo "args=--origem GRU" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "10 17 * * *" ]; then
+            echo "args=--origem CWB --turno tarde" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "10 23 * * *" ]; then
+            echo "args=--origem CWB --turno noite" >> "$GITHUB_OUTPUT"
+          else
+            echo "args=--origem CWB" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Buscar preços e avisar
+        run: node src/monitor.mjs ${{ steps.modo.outputs.args }}
+        env:
+          SERPAPI_KEY: ${{ secrets.SERPAPI_KEY }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          WHATSAPP_TOKEN: ${{ secrets.WHATSAPP_TOKEN }}
+          WHATSAPP_PHONE_ID: ${{ secrets.WHATSAPP_PHONE_ID }}
+          WHATSAPP_TO: ${{ secrets.WHATSAPP_TO }}
+          WHATSAPP_TEMPLATE: ${{ secrets.WHATSAPP_TEMPLATE }}
+          CALLMEBOT_PHONE: ${{ secrets.CALLMEBOT_PHONE }}
+          CALLMEBOT_APIKEY: ${{ secrets.CALLMEBOT_APIKEY }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+      - name: Salvar histórico
+        if: always()
+        run: |
+          git config user.name "monitor-passagens[bot]"
+          git config user.email "monitor-passagens@users.noreply.github.com"
+          git add state/state.json || true
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Atualiza estado do monitor"
+          for i in 1 2 3; do git pull --rebase -X theirs && git push && exit 0; sleep 5; done
+          exit 1

@@ -1,0 +1,340 @@
+// Monitor de passagens CWB/GRU → Madrid/Barcelona.
+// Uso:  node src/monitor.mjs --origem CWB   |  --origem GRU  |  --teste  |  --resumo
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { oneWayUrl } from './gflights.mjs';
+import { notify } from './notify.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const NOMES = { MAD: 'Madrid', BCN: 'Barcelona', CWB: 'Curitiba', GRU: 'São Paulo' };
+const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
+
+// ---------- utilidades ----------
+export const addDays = (iso, n) => {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+export const diffDays = (a, b) => Math.round((new Date(`${b}T12:00:00Z`) - new Date(`${a}T12:00:00Z`)) / 86_400_000);
+export const fmtData = (iso) => { const d = new Date(`${iso}T12:00:00Z`); return `${DIAS[d.getUTCDay()]} ${iso.slice(8, 10)}/${iso.slice(5, 7)}`; };
+export const brl = (v) => `R$ ${Math.round(v).toLocaleString('pt-BR')}`;
+const nome = (c) => NOMES[c] || c;
+const mesAtual = (now) => now.toISOString().slice(0, 7);
+
+function readJson(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+}
+
+// ---------- SerpApi ----------
+export class Budget {
+  constructor(state, limite, now) { this.state = state; this.limite = limite; this.mes = mesAtual(now); state.uso ??= {}; }
+  get usadas() { return this.state.uso[this.mes] || 0; }
+  pode(n) { return this.usadas + n <= this.limite; }
+  conta() { this.state.uso[this.mes] = this.usadas + 1; }
+}
+
+/** Uma busca no calendário do Google Flights (só ida): devolve { 'YYYY-MM-DD': preço }. */
+export async function calendario({ from, to, start, end, adults, apiKey, budget, fetchImpl = fetch }) {
+  if (!budget.pode(1)) throw new Error(`limite mensal de buscas atingido (${budget.usadas}/${budget.limite})`);
+  const params = new URLSearchParams({
+    engine: 'google_flights_calendar', type: '2',
+    departure_id: from, arrival_id: to,
+    date_range_start: start, date_range_end: end,
+    currency: 'BRL', gl: 'br', hl: 'en', adults: String(adults), api_key: apiKey,
+  });
+  budget.conta();
+  const res = await fetchImpl(`https://serpapi.com/search.json?${params}`, { signal: AbortSignal.timeout(120_000) });
+  const data = await res.json().catch(() => ({}));
+  if (data.error) throw new Error(data.error);
+  if (!res.ok) throw new Error(`SerpApi respondeu ${res.status}`);
+  const out = {};
+  for (const p of data.prices || []) {
+    if (p?.outbound_date && typeof p.price === 'number' && p.price > 0) out[p.outbound_date] = p.price;
+  }
+  return out;
+}
+
+/**
+ * Busca um período para uma lista de cidades. Tenta primeiro as duas cidades numa busca só ("MAD,BCN").
+ * Se o calendário não aceitar, passa a buscar uma cidade por vez e guarda isso no estado.
+ * Devolve { 'YYYY-MM-DD': { price, city } } com o menor preço de cada dia.
+ */
+export async function buscarPeriodo({ kind, origem, destinos, start, end, ctx }) {
+  const { state, log } = ctx;
+  const melhor = {};
+  const junta = (precos, city) => {
+    for (const [d, price] of Object.entries(precos)) if (!melhor[d] || price < melhor[d].price) melhor[d] = { price, city };
+  };
+  const rota = (cities) => (kind === 'ida' ? { from: origem, to: cities } : { from: cities, to: origem });
+
+  if (state.combinado !== false && destinos.length > 1) {
+    try {
+      const precos = await calendario({ ...rota(destinos.join(',')), start, end, ...ctx.api });
+      if (Object.keys(precos).length) {
+        if (state.combinado !== true) log('✔ O calendário aceitou Madrid e Barcelona numa busca só.');
+        state.combinado = true;
+        junta(precos, null);
+        return melhor;
+      }
+      throw new Error('busca combinada voltou sem preços');
+    } catch (e) {
+      if (/limite mensal/.test(e.message) || /invalid api key|run out of searches/i.test(e.message)) throw e;
+      if (state.combinado === true) throw e; // já funcionou antes: é outro problema
+      log(`ℹ Busca combinada não funcionou (${e.message}). Passando a buscar uma cidade por vez.`);
+      state.combinado = false;
+    }
+  }
+  for (const city of destinos) junta(await calendario({ ...rota(city), start, end, ...ctx.api }), city);
+  return melhor;
+}
+
+// ---------- análise ----------
+export function melhoresCombinacoes(ida, volta, minD, maxD) {
+  const porIda = [];
+  for (const [d, a] of Object.entries(ida)) {
+    let best = null;
+    for (let k = minD; k <= maxD; k++) {
+      const v = addDays(d, k);
+      const b = volta[v];
+      if (b && (!best || a.price + b.price < best.total)) best = { ida: d, volta: v, noites: k, total: a.price + b.price, idaP: a, voltaP: b };
+    }
+    if (best) porIda.push(best);
+  }
+  return porIda.sort((x, y) => x.total - y.total);
+}
+
+const ordenar = (obj) => Object.entries(obj).map(([date, v]) => ({ date, ...v })).sort((a, b) => a.price - b.price);
+
+function linkTrecho(kind, origem, date, city, destinos) {
+  const dest = city || destinos;
+  return kind === 'ida' ? oneWayUrl(origem, dest, date) : oneWayUrl(dest, origem, date);
+}
+
+/** Decide o que merece alerta, sem repetir o que já foi avisado (a não ser que caia mais). */
+export function escolherAlertas({ origem, ida, volta, combos, alvos, state, realertar }) {
+  state.alertados ??= {};
+  const novos = { ida: [], volta: [], total: [] };
+  const vistos = new Set();
+  const checa = (key, price, alvo, item, lista) => {
+    vistos.add(key);
+    if (price > alvo.bom) { delete state.alertados[key]; return; }
+    const ultimo = state.alertados[key];
+    if (ultimo == null || price <= ultimo - realertar) {
+      lista.push({ ...item, promo: price <= alvo.promo });
+      state.alertados[key] = price;
+    }
+  };
+  for (const x of ordenar(ida)) checa(`${origem}|ida|${x.date}`, x.price, alvos.ida, x, novos.ida);
+  for (const x of ordenar(volta)) checa(`${origem}|volta|${x.date}`, x.price, alvos.volta, x, novos.volta);
+  for (const c of combos) checa(`${origem}|total|${c.ida}|${c.volta}`, c.total, alvos.total, c, novos.total);
+  // limpa avisos antigos dessa origem que não apareceram mais
+  for (const k of Object.keys(state.alertados)) if (k.startsWith(`${origem}|`) && !vistos.has(k)) delete state.alertados[k];
+  return novos;
+}
+
+function linhaTrecho(kind, origem, x, destinos, comLink) {
+  const cidade = x.city ? ` (${nome(x.city)})` : '';
+  const linha = `${x.promo ? '🔥 ' : '• '}${fmtData(x.date)}: *${brl(x.price)}*${cidade}`;
+  return comLink ? `${linha}\n  ${linkTrecho(kind, origem, x.date, x.city, destinos)}` : linha;
+}
+
+export function montarAlerta({ origem, novos, destinos, comparacao }) {
+  const n = novos.ida.length + novos.volta.length + novos.total.length;
+  if (!n) return null;
+  const temPromo = [...novos.ida, ...novos.volta, ...novos.total].some((x) => x.promo);
+  const partes = [`✈️ *${temPromo ? 'PROMOÇÃO' : 'Preço bom'}* · saindo de ${nome(origem)}`];
+  if (novos.total.length) {
+    const lst = novos.total.slice(0, 3).map((c) =>
+      `${c.promo ? '🔥 ' : '• '}*${brl(c.total)}* = ida ${fmtData(c.ida)} ${brl(c.idaP.price)}${c.idaP.city ? ` (${nome(c.idaP.city)})` : ''} + volta ${fmtData(c.volta)} ${brl(c.voltaP.price)}${c.voltaP.city ? ` (${nome(c.voltaP.city)})` : ''} · ${c.noites} noites`);
+    partes.push(`*Ida + volta*\n${lst.join('\n')}`);
+  }
+  if (novos.ida.length) partes.push(`*Ida* ${origem} → ${destinos.map(nome).join('/')}\n${novos.ida.slice(0, 3).map((x, i) => linhaTrecho('ida', origem, x, destinos, i === 0)).join('\n')}${novos.ida.length > 3 ? `\n  (+${novos.ida.length - 3} dias abaixo do alvo)` : ''}`);
+  if (novos.volta.length) partes.push(`*Volta* ${destinos.map(nome).join('/')} → ${origem}\n${novos.volta.slice(0, 3).map((x, i) => linhaTrecho('volta', origem, x, destinos, i === 0)).join('\n')}${novos.volta.length > 3 ? `\n  (+${novos.volta.length - 3} dias abaixo do alvo)` : ''}`);
+  if (comparacao) partes.push(comparacao);
+  partes.push('Confira no Google Flights antes de comprar: o preço muda rápido.');
+  return partes.join('\n\n');
+}
+
+function resumoOrigem(origem, snap) {
+  if (!snap) return `*${nome(origem)}*: ainda sem dados.`;
+  const top = (lst) => lst.slice(0, 3).map((x) => `${fmtData(x.date)} ${brl(x.price)}${x.city ? ` (${nome(x.city)})` : ''}`).join(' · ') || '—';
+  const b = snap.melhorTotal;
+  return [
+    `*Saindo de ${nome(origem)}* (atualizado ${snap.quando.slice(8, 10)}/${snap.quando.slice(5, 7)})`,
+    `Ida mais barata: ${top(snap.idaTop)}`,
+    `Volta mais barata: ${top(snap.voltaTop)}`,
+    b ? `Melhor ida + volta: *${brl(b.total)}* (ida ${fmtData(b.ida)} + volta ${fmtData(b.volta)}, ${b.noites} noites)` : 'Melhor ida + volta: —',
+  ].join('\n');
+}
+
+export function montarResumo(state, config, quota, now = new Date()) {
+  const partes = ['📊 *Resumo semanal das passagens*', `Ida entre ${fmtData(config.ida.de)} e ${fmtData(config.ida.ate)}, volta ${config.volta.dias_min} a ${config.volta.dias_max} dias depois.`];
+  for (const o of Object.keys(config.origens)) partes.push(resumoOrigem(o, state.ultimo?.[o]));
+  const mes = now.toISOString().slice(0, 7);
+  partes.push(`Buscas usadas este mês: ${state.uso?.[mes] || 0} de ${config.limite_buscas_mes}${quota != null ? ` (SerpApi diz que restam ${quota})` : ''}.`);
+  return partes.join('\n\n');
+}
+
+async function saldoSerpApi(apiKey, fetchImpl) {
+  try {
+    const r = await fetchImpl(`https://serpapi.com/account.json?api_key=${encodeURIComponent(apiKey)}`, { signal: AbortSignal.timeout(20_000) });
+    const d = await r.json();
+    return d.total_searches_left ?? d.plan_searches_left ?? null;
+  } catch { return null; }
+}
+
+function comparar(origem, snap, state) {
+  if (origem !== 'GRU' || !snap?.melhorTotal || !state.ultimo?.CWB?.melhorTotal) return null;
+  const sp = snap.melhorTotal.total, cwb = state.ultimo.CWB.melhorTotal.total;
+  const dif = cwb - sp;
+  return dif > 0
+    ? `💡 Saindo de Curitiba o melhor ida + volta está ${brl(cwb)}. Por São Paulo fica ${brl(dif)} mais barato, *sem contar* o voo Curitiba ⇄ São Paulo e a folga entre os voos.`
+    : `💡 Saindo de Curitiba o melhor ida + volta está ${brl(cwb)}, igual ou mais barato que por São Paulo.`;
+}
+
+// ---------- execução ----------
+export async function run({ argv = process.argv.slice(2), env = process.env, fetchImpl = fetch, now = new Date(), root = ROOT, log = console.log } = {}) {
+  const arg = (k) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : undefined; };
+  const config = readJson(path.join(root, 'config.json'), null);
+  if (!config) throw new Error('config.json não encontrado ou inválido');
+  const stateFile = path.join(root, 'state', 'state.json');
+  const state = readJson(stateFile, {});
+  const save = () => { fs.mkdirSync(path.dirname(stateFile), { recursive: true }); fs.writeFileSync(stateFile, JSON.stringify(state, null, 2) + '\n'); };
+  const send = (t, meta = {}) => notify(t, { env, fetchImpl, log, meta });
+
+  // Mantém o repositório "vivo" para o GitHub não pausar o agendamento.
+  state.ultima_execucao = now.toISOString();
+
+  if (argv.includes('--teste')) {
+    const ok = await send(`✅ Teste do monitor de passagens: se você recebeu isso, os avisos estão funcionando!\n\nIda ${fmtData(config.ida.de)} a ${fmtData(config.ida.ate)}, volta ${config.volta.dias_min}-${config.volta.dias_max} dias depois, saindo de ${Object.keys(config.origens).map(nome).join(' e ')}.`, { title: 'Teste do monitor de passagens', priority: 4, tags: 'white_check_mark' });
+    save();
+    if (!ok.length) throw new Error('nenhuma mensagem foi entregue');
+    return { teste: true };
+  }
+
+  const apiKey = env.SERPAPI_KEY;
+  if (!apiKey) throw new Error('Falta o Secret SERPAPI_KEY');
+  const fetchSerp = fetchImpl;
+
+  if (argv.includes('--resumo')) {
+    await send(montarResumo(state, config, await saldoSerpApi(apiKey, fetchSerp), now), { title: 'Resumo semanal das passagens', priority: 3, tags: 'bar_chart' });
+    save();
+    return { resumo: true };
+  }
+
+  const origem = (arg('--origem') || 'CWB').toUpperCase();
+  const oc = config.origens[origem];
+  if (!oc) throw new Error(`Origem ${origem} não está no config.json`);
+
+  // Frequência: Curitiba 3x/dia (manhã, tarde, noite) e São Paulo a cada 2 dias.
+  // Modo econômico (se Madrid e Barcelona precisarem de buscas separadas): só Curitiba, 2x/dia (manhã e noite).
+  if (!argv.includes('--forcar')) {
+    const turno = arg('--turno') || 'manha';
+    const diaDoAno = Math.floor((Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - Date.UTC(now.getUTCFullYear(), 0, 0)) / 86_400_000);
+    let motivo = null;
+    const economico = state.combinado === false; // Madrid e Barcelona precisam de buscas separadas
+    if (origem === 'GRU' && economico) motivo = 'modo econômico (cidades buscadas separadas): São Paulo desligado';
+    else if (origem === 'GRU' && diaDoAno % 2 === 1) motivo = 'São Paulo roda a cada 2 dias';
+    else if (origem === 'CWB' && turno === 'tarde' && economico) motivo = 'modo econômico (cidades buscadas separadas): Curitiba só manhã e noite';
+    if (motivo) { log(`Pulando esta execução: ${motivo}.`); save(); return { origem, pulou: true }; }
+  }
+
+  // Ritmo do mês: não deixa gastar antes da hora (sobra margem para testes manuais).
+  {
+    const diasNoMes = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 0)).getUTCDate();
+    const permitido = Math.ceil(config.limite_buscas_mes * now.getUTCDate() / diasNoMes) + 12;
+    const usadas = state.uso?.[mesAtual(now)] || 0;
+    if (usadas >= permitido && !argv.includes('--forcar')) {
+      log(`Pulando: ${usadas} buscas já usadas este mês (ritmo permite ${permitido} até hoje).`);
+      save();
+      return { origem, pulou: true };
+    }
+  }
+
+  // Confere o saldo real da SerpApi (essa consulta não gasta busca).
+  {
+    const saldo = await saldoSerpApi(apiKey, fetchSerp);
+    if (saldo != null && saldo < 4) {
+      const e = new Error(`a SerpApi está quase sem buscas (restam ${saldo}). O monitor volta quando o plano renovar.`);
+      const hoje = now.toISOString().slice(0, 10);
+      if (state.ultimo_erro_avisado !== hoje) { state.ultimo_erro_avisado = hoje; await send(`⚠️ ${e.message}`, { title: 'Monitor de passagens sem buscas', priority: 3, tags: 'warning' }); }
+      save();
+      throw e;
+    }
+  }
+
+  const budget = new Budget(state, config.limite_buscas_mes, now);
+  const ctx = { state, log, api: { adults: config.adultos || 1, apiKey, budget, fetchImpl: fetchSerp } };
+  const voltaDe = addDays(config.ida.de, config.volta.dias_min);
+  const voltaAte = addDays(config.ida.ate, config.volta.dias_max);
+
+  let ida, volta;
+  try {
+    ida = await buscarPeriodo({ kind: 'ida', origem, destinos: config.destinos, start: config.ida.de, end: config.ida.ate, ctx });
+    volta = await buscarPeriodo({ kind: 'volta', origem, destinos: config.destinos, start: voltaDe, end: voltaAte, ctx });
+  } catch (e) {
+    log(`✖ Erro nas buscas: ${e.message}`);
+    // avisa no celular no máximo 1x por dia, para você saber que parou
+    const hoje = now.toISOString().slice(0, 10);
+    if (state.ultimo_erro_avisado !== hoje) {
+      state.ultimo_erro_avisado = hoje;
+      await send(`⚠️ O monitor de passagens (${nome(origem)}) não conseguiu buscar preços: ${e.message}`, { title: 'Monitor de passagens com erro', priority: 3, tags: 'warning' });
+    }
+    save();
+    throw e;
+  }
+
+  const combos = melhoresCombinacoes(ida, volta, config.volta.dias_min, config.volta.dias_max);
+  const snap = {
+    quando: now.toISOString(),
+    idaTop: ordenar(ida).slice(0, 5),
+    voltaTop: ordenar(volta).slice(0, 5),
+    melhorTotal: combos[0] ? { ida: combos[0].ida, volta: combos[0].volta, noites: combos[0].noites, total: combos[0].total } : null,
+    dias_com_preco: { ida: Object.keys(ida).length, volta: Object.keys(volta).length },
+  };
+  state.ultimo ??= {};
+  state.ultimo[origem] = snap;
+  state.historico ??= {};
+  (state.historico[origem] ??= []).push({ quando: snap.quando, ida: snap.idaTop[0]?.price ?? null, volta: snap.voltaTop[0]?.price ?? null, total: snap.melhorTotal?.total ?? null });
+  state.historico[origem] = state.historico[origem].slice(-200);
+  log(`${nome(origem)}: ${snap.dias_com_preco.ida} dias de ida e ${snap.dias_com_preco.volta} de volta com preço. Ida mín ${snap.idaTop[0] ? brl(snap.idaTop[0].price) : '—'}, volta mín ${snap.voltaTop[0] ? brl(snap.voltaTop[0].price) : '—'}, melhor total ${snap.melhorTotal ? brl(snap.melhorTotal.total) : '—'}. Buscas no mês: ${budget.usadas}/${budget.limite}.`);
+
+  const novos = escolherAlertas({ origem, ida, volta, combos, alvos: oc.alvos, state, realertar: config.realertar_se_cair ?? 100 });
+  const msg = montarAlerta({ origem, novos, destinos: config.destinos, comparacao: comparar(origem, snap, state) });
+  if (msg) {
+    const todos = [...novos.ida, ...novos.volta, ...novos.total];
+    const promo = todos.some((x) => x.promo);
+    const b = novos.total[0];
+    const top = b ? `ida+volta ${brl(b.total)}` : novos.ida[0] ? `ida ${brl(novos.ida[0].price)}` : `volta ${brl(novos.volta[0].price)}`;
+    const primeiro = novos.ida[0] ? linkTrecho('ida', origem, novos.ida[0].date, novos.ida[0].city, config.destinos)
+      : novos.volta[0] ? linkTrecho('volta', origem, novos.volta[0].date, novos.volta[0].city, config.destinos)
+      : linkTrecho('ida', origem, b.ida, b.idaP.city, config.destinos);
+    await send(msg, { title: `${promo ? '🔥 PROMOÇÃO' : 'Preço bom'} saindo de ${nome(origem)}: ${top}`, priority: promo ? 5 : 4, tags: promo ? 'rotating_light,airplane' : 'airplane', click: primeiro });
+  }
+  else log('Nada abaixo do alvo (ou já avisado).');
+
+  // Resumo semanal: na primeira execução de Curitiba do dia escolhido.
+  const diaSemana = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'][new Date(now.getTime() - 3 * 3_600_000).getUTCDay()];
+  const hojeBR = new Date(now.getTime() - 3 * 3_600_000).toISOString().slice(0, 10);
+  if (origem === 'CWB' && diaSemana === config.resumo_semanal && state.ultimo_resumo !== hojeBR) {
+    state.ultimo_resumo = hojeBR;
+    await send(montarResumo(state, config, await saldoSerpApi(apiKey, fetchSerp), now), { title: 'Resumo semanal das passagens', priority: 3, tags: 'bar_chart' });
+  }
+
+  if (env.GITHUB_STEP_SUMMARY) {
+    const linhas = [`## ${nome(origem)} · ${now.toISOString().slice(0, 16).replace('T', ' ')} UTC`, '', '| | Dia | Preço |', '|---|---|---|',
+      ...snap.idaTop.map((x) => `| Ida | ${fmtData(x.date)} | ${brl(x.price)}${x.city ? ` (${nome(x.city)})` : ''} |`),
+      ...snap.voltaTop.map((x) => `| Volta | ${fmtData(x.date)} | ${brl(x.price)}${x.city ? ` (${nome(x.city)})` : ''} |`),
+      '', snap.melhorTotal ? `**Melhor ida + volta:** ${brl(snap.melhorTotal.total)} (${fmtData(snap.melhorTotal.ida)} → ${fmtData(snap.melhorTotal.volta)}, ${snap.melhorTotal.noites} noites)` : '',
+      '', `Buscas usadas no mês: ${budget.usadas}/${budget.limite}`];
+    fs.appendFileSync(env.GITHUB_STEP_SUMMARY, linhas.join('\n') + '\n');
+  }
+
+  save();
+  return { origem, snap, novos, msg };
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  run().catch((e) => { console.error(`Falhou: ${e.message}`); process.exit(1); });
+}

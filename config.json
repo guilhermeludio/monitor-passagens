@@ -1,0 +1,55 @@
+{
+  "_comentario": "Edite este arquivo para mudar datas, alvos e limites. Valores em reais, por pessoa.",
+  "destinos": [
+    "MAD",
+    "BCN"
+  ],
+  "ida": {
+    "de": "2027-09-25",
+    "ate": "2027-10-25"
+  },
+  "volta": {
+    "dias_min": 11,
+    "dias_max": 15
+  },
+  "adultos": 1,
+  "origens": {
+    "CWB": {
+      "nome": "Curitiba",
+      "alvos": {
+        "ida": {
+          "bom": 2400,
+          "promo": 2000
+        },
+        "volta": {
+          "bom": 2300,
+          "promo": 2000
+        },
+        "total": {
+          "bom": 4300,
+          "promo": 3800
+        }
+      }
+    },
+    "GRU": {
+      "nome": "São Paulo",
+      "alvos": {
+        "ida": {
+          "bom": 1800,
+          "promo": 1500
+        },
+        "volta": {
+          "bom": 1800,
+          "promo": 1500
+        },
+        "total": {
+          "bom": 3300,
+          "promo": 2900
+        }
+      }
+    }
+  },
+  "limite_buscas_mes": 240,
+  "realertar_se_cair": 100,
+  "resumo_semanal": "monday"
+}
