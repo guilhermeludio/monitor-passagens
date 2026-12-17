@@ -18,11 +18,11 @@
       "nome": "Curitiba",
       "alvos": {
         "ida": {
-          "bom": 2400,
+          "bom": 3000,
           "promo": 2000
         },
         "volta": {
-          "bom": 2300,
+          "bom": 3000,
           "promo": 2000
         },
         "total": {
