@@ -1,37 +1,37 @@
 {
-  "ultima_execucao": "2026-12-17T20:31:44.240Z",
+  "ultima_execucao": "2026-12-17T23:35:00.407Z",
   "uso": {
-    "2026-12": 21
+    "2026-12": 23
   },
   "combinado": false,
   "ultimo": {
     "CWB": {
-      "quando": "2026-12-17T19:42:33.908Z",
+      "quando": "2026-12-17T23:35:00.407Z",
       "idaTop": [
         {
           "date": "2027-10-15",
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         },
         {
           "date": "2027-10-16",
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         },
         {
           "date": "2027-10-17",
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         },
         {
           "date": "2027-10-18",
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         },
         {
           "date": "2027-10-19",
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         }
       ],
       "voltaTop": [
@@ -71,7 +71,7 @@
         "ida": 31,
         "volta": 35
       },
-      "ida_quando": "2026-12-17T19:42:33.908Z",
+      "ida_quando": "2026-12-17T23:35:00.407Z",
       "volta_quando": "2026-12-17T17:37:07.681Z",
       "trechos": "ida",
       "idaVoltaDireto": [
@@ -143,6 +143,12 @@
       },
       {
         "quando": "2026-12-17T19:42:33.908Z",
+        "ida": 2818,
+        "volta": 3879,
+        "total": 7094
+      },
+      {
+        "quando": "2026-12-17T23:35:00.407Z",
         "ida": 2818,
         "volta": 3879,
         "total": 7094
@@ -297,23 +303,23 @@
       "volta_quando": "2026-12-17T17:37:07.681Z",
       "ida": {
         "2027-09-25": {
-          "price": 4515,
+          "price": 4258,
           "city": "BCN"
         },
         "2027-09-26": {
-          "price": 5552,
+          "price": 4258,
           "city": "BCN"
         },
         "2027-09-27": {
-          "price": 5552,
+          "price": 4711,
           "city": "BCN"
         },
         "2027-09-28": {
-          "price": 4515,
+          "price": 4258,
           "city": "BCN"
         },
         "2027-09-29": {
-          "price": 5552,
+          "price": 4036,
           "city": "BCN"
         },
         "2027-09-30": {
@@ -321,19 +327,19 @@
           "city": "BCN"
         },
         "2027-10-01": {
-          "price": 4801,
+          "price": 4031,
           "city": "BCN"
         },
         "2027-10-02": {
-          "price": 4515,
+          "price": 4158,
           "city": "BCN"
         },
         "2027-10-03": {
-          "price": 4801,
+          "price": 4258,
           "city": "BCN"
         },
         "2027-10-04": {
-          "price": 4801,
+          "price": 4258,
           "city": "BCN"
         },
         "2027-10-05": {
@@ -341,15 +347,15 @@
           "city": "BCN"
         },
         "2027-10-06": {
-          "price": 4801,
-          "city": "BCN"
+          "price": 4518,
+          "city": "MAD"
         },
         "2027-10-07": {
           "price": 4515,
           "city": "BCN"
         },
         "2027-10-08": {
-          "price": 5552,
+          "price": 4751,
           "city": "BCN"
         },
         "2027-10-09": {
@@ -357,19 +363,19 @@
           "city": "BCN"
         },
         "2027-10-10": {
-          "price": 4801,
-          "city": "BCN"
+          "price": 4518,
+          "city": "MAD"
         },
         "2027-10-11": {
-          "price": 4796,
-          "city": "BCN"
+          "price": 4518,
+          "city": "MAD"
         },
         "2027-10-12": {
-          "price": 4515,
-          "city": "BCN"
+          "price": 4513,
+          "city": "MAD"
         },
         "2027-10-13": {
-          "price": 4796,
+          "price": 4258,
           "city": "BCN"
         },
         "2027-10-14": {
@@ -378,50 +384,50 @@
         },
         "2027-10-15": {
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         },
         "2027-10-16": {
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         },
         "2027-10-17": {
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         },
         "2027-10-18": {
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         },
         "2027-10-19": {
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         },
         "2027-10-20": {
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         },
         "2027-10-21": {
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         },
         "2027-10-22": {
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         },
         "2027-10-23": {
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         },
         "2027-10-24": {
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         },
         "2027-10-25": {
           "price": 2818,
-          "city": "BCN"
+          "city": "MAD"
         }
       },
-      "ida_quando": "2026-12-17T19:42:33.908Z",
+      "ida_quando": "2026-12-17T23:35:00.407Z",
       "rt": {
         "MAD": {
           "2027-09-25": {
