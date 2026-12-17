@@ -352,6 +352,17 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
     await send(montarResumo(state, config, pool.totalLeft, now, limite), { title: 'Resumo semanal das passagens', priority: 3, tags: 'bar_chart' });
   }
 
+  // Aviso (1x por mês) quando o uso passa de 80% do limite, só para ter noção.
+  {
+    const mes = mesAtual(now);
+    const pct = budget.usadas / budget.limite;
+    if (pct >= 0.8 && state.aviso_80 !== mes) {
+      state.aviso_80 = mes;
+      const saldos = pool.keys.map((k) => `${k.nome}: ${k.left ?? '?'}`).join(' · ');
+      await send(`📈 O monitor já usou ${budget.usadas} de ${budget.limite} buscas deste mês (${Math.round(pct * 100)}%).\n\nSaldo na SerpApi: ${saldos}.\n\nNada a fazer: se chegar no limite, ele para sozinho e volta no mês seguinte.`, { title: 'Monitor de passagens: 80% das buscas do mês', priority: 3, tags: 'chart_with_upwards_trend' });
+    }
+  }
+
   if (env.GITHUB_STEP_SUMMARY) {
     const linhas = [`## ${nome(origem)} (${trechos}) · ${now.toISOString().slice(0, 16).replace('T', ' ')} UTC`, '', '| | Dia | Preço |', '|---|---|---|',
       ...snap.idaTop.map((x) => `| Ida | ${fmtData(x.date)} | ${brl(x.price)}${x.city ? ` (${nome(x.city)})` : ''} |`),
