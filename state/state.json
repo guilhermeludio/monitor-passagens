@@ -1,7 +1,7 @@
 {
-  "ultima_execucao": "2026-12-17T04:43:47.875Z",
+  "ultima_execucao": "2026-12-17T05:57:33.664Z",
   "uso": {
-    "2026-12": 9
+    "2026-12": 11
   },
   "combinado": false,
   "ultimo": {
@@ -384,5 +384,6 @@
       },
       "ida_quando": "2026-12-17T04:43:47.875Z"
     }
-  }
+  },
+  "ultimo_erro_avisado": "2026-12-17"
 }
