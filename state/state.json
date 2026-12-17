@@ -1,3 +1,87 @@
 {
-  "ultima_execucao": "2026-12-17T02:59:54.726Z"
+  "ultima_execucao": "2026-12-17T03:01:13.339Z",
+  "uso": {
+    "2026-12": 5
+  },
+  "combinado": false,
+  "ultimo": {
+    "CWB": {
+      "quando": "2026-12-17T03:01:13.339Z",
+      "idaTop": [
+        {
+          "date": "2027-10-16",
+          "price": 2813,
+          "city": "MAD"
+        },
+        {
+          "date": "2027-10-17",
+          "price": 2813,
+          "city": "MAD"
+        },
+        {
+          "date": "2027-10-19",
+          "price": 2813,
+          "city": "MAD"
+        },
+        {
+          "date": "2027-10-20",
+          "price": 2813,
+          "city": "MAD"
+        },
+        {
+          "date": "2027-10-23",
+          "price": 2813,
+          "city": "MAD"
+        }
+      ],
+      "voltaTop": [
+        {
+          "date": "2027-11-03",
+          "price": 3380,
+          "city": "MAD"
+        },
+        {
+          "date": "2027-11-08",
+          "price": 3714,
+          "city": "BCN"
+        },
+        {
+          "date": "2027-11-01",
+          "price": 3805,
+          "city": "MAD"
+        },
+        {
+          "date": "2027-11-02",
+          "price": 3805,
+          "city": "MAD"
+        },
+        {
+          "date": "2027-10-06",
+          "price": 3904,
+          "city": "BCN"
+        }
+      ],
+      "melhorTotal": {
+        "ida": "2027-10-19",
+        "volta": "2027-11-03",
+        "noites": 15,
+        "total": 6193
+      },
+      "dias_com_preco": {
+        "ida": 31,
+        "volta": 35
+      }
+    }
+  },
+  "historico": {
+    "CWB": [
+      {
+        "quando": "2026-12-17T03:01:13.339Z",
+        "ida": 2813,
+        "volta": 3380,
+        "total": 6193
+      }
+    ]
+  },
+  "alertados": {}
 }
