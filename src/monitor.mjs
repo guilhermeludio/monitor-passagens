@@ -75,6 +75,8 @@ export async function calendario({ from, to, start, end, adults, pool, budget, l
     if (data.error && ERRO_CHAVE.test(data.error)) { pool.descartar(k, data.error, log); continue; }
     budget.conta();
     if (k.left != null) k.left -= 1;
+    // "sem resultados" não é erro: só não há voos/preços para essa busca
+    if (data.error && /hasn't returned any results|no results/i.test(data.error)) { log?.(`ℹ Sem resultados: ${from} → ${to}${noites ? ` (ida e volta ${noites} noites)` : ''}.`); return {}; }
     if (data.error) throw new Error(data.error);
     if (!res.ok) throw new Error(`SerpApi respondeu ${res.status}`);
     const out = {};
@@ -359,10 +361,19 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
     const noites = config.ida_e_volta?.noites || 13;
     const alvo = oc.alvos.ida_e_volta || oc.alvos.total;
     const rt = {};
-    try {
-      // uma busca por cidade, cobrindo todos os dias de ida do período
-      for (const city of config.destinos) rt[city] = await calendario({ from: origem, to: city, start: config.ida.de, end: config.ida.ate, noites, ...ctx.api });
-    } catch (e) { await avisarErro(e); throw e; }
+    const falhas = [];
+    // uma busca por cidade, cobrindo todos os dias de ida do período; se uma falhar, segue com a outra
+    for (const city of config.destinos) {
+      try { rt[city] = await calendario({ from: origem, to: city, start: config.ida.de, end: config.ida.ate, noites, ...ctx.api }); }
+      catch (e) {
+        if (/limite mensal|nenhuma chave/.test(e.message)) { await avisarErro(e); throw e; }
+        falhas.push(`${nome(city)}: ${e.message}`);
+        log(`✖ Ida e volta ${nome(origem)} ⇄ ${nome(city)}: ${e.message}`);
+      }
+    }
+    if (falhas.length === config.destinos.length) { const e = new Error(`ida e volta direto falhou: ${falhas.join(' | ')}`); await avisarErro(e); throw e; }
+    if (falhas.length) await avisarErro(new Error(`ida e volta direto só funcionou em parte (${falhas.join(' | ')})`));
+    for (const city of config.destinos) if (!rt[city] && guardado.rt?.[city]) rt[city] = guardado.rt[city]; // mantém o último resultado da cidade que falhou
     guardado.rt = rt; guardado.rt_quando = now.toISOString(); guardado.rt_noites = noites;
     const { novos, lista } = alertasIdaVolta({ origem, rt, alvo, state, realertar: config.realertar_se_cair ?? 100 });
     state.ultimo ??= {};
