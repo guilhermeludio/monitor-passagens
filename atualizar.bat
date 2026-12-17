@@ -11,11 +11,11 @@ if exist workflow-monitor.yml (
 git rm -q --cached --ignore-unmatch README.md >nul 2>nul
 if exist README.md del /q README.md
 git add -A
-git commit -q -m "Atualiza monitor"
+git commit -q -m "Atualiza monitor" >nul 2>nul
 git pull --rebase -q
-if errorlevel 1 (echo. & echo Deu conflito ao baixar as mudancas do GitHub. Me mande um print desta janela. & pause & exit /b 1)
+if errorlevel 1 (echo. & echo Nao consegui baixar as mudancas do GitHub (conexao ou conflito). Rode de novo; se repetir, me mande um print desta janela. & pause & exit /b 1)
 git push -q
-if errorlevel 1 (echo. & echo Nao consegui enviar. Me mande um print desta janela. & pause & exit /b 1)
+if errorlevel 1 (echo. & echo Nao consegui enviar para o GitHub. Rode de novo; se repetir, me mande um print desta janela. & pause & exit /b 1)
 echo.
 echo Pronto! Mudancas enviadas para o GitHub.
 pause
