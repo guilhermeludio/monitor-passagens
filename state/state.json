@@ -1,12 +1,12 @@
 {
-  "ultima_execucao": "2026-12-19T16:03:03.228Z",
+  "ultima_execucao": "2026-12-19T16:28:52.901Z",
   "uso": {
-    "2026-12": 43
+    "2026-12": 45
   },
   "combinado": false,
   "ultimo": {
     "CWB": {
-      "quando": "2026-12-19T16:03:03.228Z",
+      "quando": "2026-12-19T16:28:52.901Z",
       "idaTop": [
         {
           "date": "2027-10-16",
@@ -72,8 +72,8 @@
         "volta": 35
       },
       "ida_quando": "2026-12-19T16:03:03.228Z",
-      "volta_quando": "2026-12-19T02:34:30.368Z",
-      "trechos": "ida",
+      "volta_quando": "2026-12-19T16:28:52.901Z",
+      "trechos": "volta",
       "idaVoltaDireto": [
         {
           "city": "MAD",
@@ -194,6 +194,12 @@
         "ida": 2771,
         "volta": 3329,
         "total": 6100
+      },
+      {
+        "quando": "2026-12-19T16:28:52.901Z",
+        "ida": 2771,
+        "volta": 3329,
+        "total": 6100
       }
     ]
   },
@@ -250,12 +256,12 @@
           "city": "MAD"
         },
         "2027-10-18": {
-          "price": 4032,
-          "city": "MAD"
+          "price": 3845,
+          "city": "BCN"
         },
         "2027-10-19": {
-          "price": 4062,
-          "city": "MAD"
+          "price": 3845,
+          "city": "BCN"
         },
         "2027-10-20": {
           "price": 3329,
@@ -266,7 +272,7 @@
           "city": "MAD"
         },
         "2027-10-22": {
-          "price": 3747,
+          "price": 3329,
           "city": "MAD"
         },
         "2027-10-23": {
@@ -334,15 +340,15 @@
           "city": "MAD"
         },
         "2027-11-08": {
-          "price": 4032,
-          "city": "MAD"
+          "price": 3658,
+          "city": "BCN"
         },
         "2027-11-09": {
           "price": 4032,
           "city": "MAD"
         }
       },
-      "volta_quando": "2026-12-19T02:34:30.368Z",
+      "volta_quando": "2026-12-19T16:28:52.901Z",
       "ida": {
         "2027-09-25": {
           "price": 4195,
