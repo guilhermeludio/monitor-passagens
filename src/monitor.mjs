@@ -1,13 +1,18 @@
-// Monitor de passagens CWB/GRU → Madrid/Barcelona.
-// Uso:  node src/monitor.mjs --origem CWB   |  --origem GRU  |  --teste  |  --resumo
+// Monitor de passagens Curitiba → Madrid / Barcelona / Paris (e a volta).
+// Uso:  node src/monitor.mjs --trechos ida|volta|ambos  |  --teste  |  --resumo
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { oneWayUrl, googleFlightsUrl } from './gflights.mjs';
+import { oneWayUrl } from './gflights.mjs';
 import { notify } from './notify.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const NOMES = { MAD: 'Madrid', BCN: 'Barcelona', CWB: 'Curitiba', GRU: 'São Paulo' };
+const NOMES = { MAD: 'Madrid', BCN: 'Barcelona', PAR: 'Paris', CWB: 'Curitiba' };
+// Paris: na SerpApi usa o código do Google da cidade (todos os aeroportos); se não funcionar, cai para CDG.
+const PARIS_CIDADE = '/m/05qtj';
+// Nos links do Google Flights, Paris = Charles de Gaulle + Orly juntos.
+const AEROPORTOS_LINK = { PAR: ['CDG', 'ORY'] };
+const aeroLink = (c) => (Array.isArray(c) ? c.flatMap(aeroLink) : AEROPORTOS_LINK[c] || c);
 const DIAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 
 // ---------- utilidades ----------
@@ -90,37 +95,42 @@ export async function calendario({ from, to, start, end, adults, pool, budget, l
 }
 
 /**
- * Busca um período para uma lista de cidades. Tenta primeiro as duas cidades numa busca só ("MAD,BCN").
- * Se o calendário não aceitar, passa a buscar uma cidade por vez e guarda isso no estado.
- * Devolve { 'YYYY-MM-DD': { price, city } } com o menor preço de cada dia.
+ * Busca um período para cada cidade (uma busca por cidade: o calendário não aceita várias juntas).
+ * Devolve { melhor: { 'YYYY-MM-DD': { price, city } }, falhas: [texto] } com o menor preço de cada dia.
+ * Se uma cidade falhar, segue com as outras; só dá erro se todas falharem.
  */
 export async function buscarPeriodo({ kind, origem, destinos, start, end, ctx }) {
   const { state, log } = ctx;
   const melhor = {};
+  const falhas = [];
   const junta = (precos, city) => {
     for (const [d, price] of Object.entries(precos)) if (!melhor[d] || price < melhor[d].price) melhor[d] = { price, city };
   };
-  const rota = (cities) => (kind === 'ida' ? { from: origem, to: cities } : { from: cities, to: origem });
+  const rota = (id) => (kind === 'ida' ? { from: origem, to: id } : { from: id, to: origem });
+  const limite = (e) => /limite mensal|nenhuma chave/.test(e.message);
 
-  if (state.combinado !== false && destinos.length > 1) {
+  for (const city of destinos) {
     try {
-      const precos = await calendario({ ...rota(destinos.join(',')), start, end, ...ctx.api });
-      if (Object.keys(precos).length) {
-        if (state.combinado !== true) log('✔ O calendário aceitou Madrid e Barcelona numa busca só.');
-        state.combinado = true;
-        junta(precos, null);
-        return melhor;
+      if (city !== 'PAR') { junta(await calendario({ ...rota(city), start, end, ...ctx.api }), city); continue; }
+      // Paris: tenta a cidade inteira; se der erro ou vier vazio, tenta só CDG e lembra a escolha.
+      const id = state.paris_id || PARIS_CIDADE;
+      let precos = null;
+      try { precos = await calendario({ ...rota(id), start, end, ...ctx.api }); }
+      catch (e) { if (limite(e) || id === 'CDG') throw e; log(`ℹ Paris (cidade inteira) deu erro: ${e.message}. Tentando só CDG.`); }
+      if (id !== 'CDG' && (!precos || !Object.keys(precos).length)) {
+        const cdg = await calendario({ ...rota('CDG'), start, end, ...ctx.api });
+        if (Object.keys(cdg).length) { state.paris_id = 'CDG'; log('ℹ Paris passa a ser buscada pelo aeroporto CDG.'); precos = cdg; }
+        else precos = precos || {};
       }
-      throw new Error('busca combinada voltou sem preços');
+      junta(precos, city);
     } catch (e) {
-      if (/limite mensal|nenhuma chave/.test(e.message)) throw e;
-      if (state.combinado === true) throw e; // já funcionou antes: é outro problema
-      log(`ℹ Busca combinada não funcionou (${e.message}). Passando a buscar uma cidade por vez.`);
-      state.combinado = false;
+      if (limite(e)) throw e;
+      falhas.push(`${nome(city)}: ${e.message}`);
+      log(`✖ ${kind} ${nome(city)}: ${e.message}`);
     }
   }
-  for (const city of destinos) junta(await calendario({ ...rota(city), start, end, ...ctx.api }), city);
-  return melhor;
+  if (falhas.length === destinos.length) throw new Error(falhas.join(' | '));
+  return { melhor, falhas };
 }
 
 // ---------- análise ----------
@@ -141,7 +151,7 @@ export function melhoresCombinacoes(ida, volta, minD, maxD) {
 const ordenar = (obj) => Object.entries(obj).map(([date, v]) => ({ date, ...v })).sort((a, b) => a.price - b.price);
 
 function linkTrecho(kind, origem, date, city, destinos) {
-  const dest = city || destinos;
+  const dest = aeroLink(city || destinos);
   return kind === 'ida' ? oneWayUrl(origem, dest, date) : oneWayUrl(dest, origem, date);
 }
 
@@ -163,40 +173,8 @@ export function escolherAlertas({ origem, ida, volta, combos, alvos, state, real
   for (const x of ordenar(volta)) checa(`${origem}|volta|${x.date}`, x.price, alvos.volta, x, novos.volta);
   for (const c of combos) checa(`${origem}|total|${c.ida}|${c.volta}`, c.total, alvos.total, c, novos.total);
   // limpa avisos antigos dessa origem que não apareceram mais
-  for (const k of Object.keys(state.alertados)) if (k.startsWith(`${origem}|`) && !k.includes('|rt|') && !vistos.has(k)) delete state.alertados[k];
+  for (const k of Object.keys(state.alertados)) if (k.startsWith(`${origem}|`) && !vistos.has(k)) delete state.alertados[k];
   return novos;
-}
-
-/** Ida e volta direto (mesma reserva): escolhe o que avisar, sem repetir. */
-export function alertasIdaVolta({ origem, rt, alvo, state, realertar }) {
-  state.alertados ??= {};
-  const novos = [];
-  const vistos = new Set();
-  const lista = Object.entries(rt).flatMap(([city, dias]) => Object.entries(dias).map(([date, v]) => ({ city, date, ...v }))).sort((a, b) => a.price - b.price);
-  for (const x of lista) {
-    const key = `${origem}|rt|${x.city}|${x.date}`;
-    vistos.add(key);
-    if (x.price > alvo.bom) { delete state.alertados[key]; continue; }
-    const ultimo = state.alertados[key];
-    if (ultimo == null || x.price <= ultimo - realertar) { novos.push({ ...x, promo: x.price <= alvo.promo }); state.alertados[key] = x.price; }
-  }
-  for (const k of Object.keys(state.alertados)) if (k.startsWith(`${origem}|rt|`) && !vistos.has(k)) delete state.alertados[k];
-  return { novos, lista };
-}
-
-export const linkIdaVolta = (origem, city, ida, volta) => googleFlightsUrl([{ from: origem, to: city, date: ida }, { from: city, to: origem, date: volta }]);
-
-export function montarAlertaIdaVolta({ origem, novos, noites, separados }) {
-  if (!novos.length) return null;
-  const promo = novos.some((x) => x.promo);
-  const linhas = novos.slice(0, 4).map((x, i) => {
-    const sep = separados?.(x);
-    const comp = sep ? ` (comprando separado: ${brl(sep)})` : '';
-    const l = `${x.promo ? '🔥 ' : '• '}${nome(origem)} ⇄ ${nome(x.city)}: ida ${fmtData(x.date)}, volta ${fmtData(x.volta)} · *${brl(x.price)}*${comp}`;
-    return i === 0 ? `${l}\n  ${linkIdaVolta(origem, x.city, x.date, x.volta)}` : l;
-  });
-  const extra = novos.length > 4 ? `\n  (+${novos.length - 4} datas abaixo do alvo)` : '';
-  return [`✈️ *${promo ? 'PROMOÇÃO' : 'Preço bom'}* · ida e volta direto (mesma reserva, ${noites} noites)`, linhas.join('\n') + extra, 'Confira no Google Flights antes de comprar: o preço muda rápido.'].join('\n\n');
 }
 
 function linhaTrecho(kind, origem, x, destinos, comLink) {
@@ -205,7 +183,7 @@ function linhaTrecho(kind, origem, x, destinos, comLink) {
   return comLink ? `${linha}\n  ${linkTrecho(kind, origem, x.date, x.city, destinos)}` : linha;
 }
 
-export function montarAlerta({ origem, novos, destinos, comparacao }) {
+export function montarAlerta({ origem, novos, destinos }) {
   const n = novos.ida.length + novos.volta.length + novos.total.length;
   if (!n) return null;
   const temPromo = [...novos.ida, ...novos.volta, ...novos.total].some((x) => x.promo);
@@ -217,7 +195,6 @@ export function montarAlerta({ origem, novos, destinos, comparacao }) {
   }
   if (novos.ida.length) partes.push(`*Ida* ${origem} → ${destinos.map(nome).join('/')}\n${novos.ida.slice(0, 3).map((x, i) => linhaTrecho('ida', origem, x, destinos, i === 0)).join('\n')}${novos.ida.length > 3 ? `\n  (+${novos.ida.length - 3} dias abaixo do alvo)` : ''}`);
   if (novos.volta.length) partes.push(`*Volta* ${destinos.map(nome).join('/')} → ${origem}\n${novos.volta.slice(0, 3).map((x, i) => linhaTrecho('volta', origem, x, destinos, i === 0)).join('\n')}${novos.volta.length > 3 ? `\n  (+${novos.volta.length - 3} dias abaixo do alvo)` : ''}`);
-  if (comparacao) partes.push(comparacao);
   partes.push('Confira no Google Flights antes de comprar: o preço muda rápido.');
   return partes.join('\n\n');
 }
@@ -230,9 +207,8 @@ function resumoOrigem(origem, snap) {
     `*Saindo de ${nome(origem)}* (atualizado ${snap.quando.slice(8, 10)}/${snap.quando.slice(5, 7)})`,
     `Ida mais barata: ${top(snap.idaTop)}`,
     `Volta mais barata: ${top(snap.voltaTop)}`,
-    b ? `Melhor ida + volta (separados): *${brl(b.total)}* (ida ${fmtData(b.ida)} + volta ${fmtData(b.volta)}, ${b.noites} noites)` : 'Melhor ida + volta (separados): —',
-    snap.idaVoltaDireto?.length ? `Ida e volta direto mais barata: *${brl(snap.idaVoltaDireto[0].price)}* (${nome(snap.idaVoltaDireto[0].city)}, ida ${fmtData(snap.idaVoltaDireto[0].date)}, volta ${fmtData(snap.idaVoltaDireto[0].volta)})` : null,
-  ].filter(Boolean).join('\n');
+    b ? `Melhor ida + volta: *${brl(b.total)}* (ida ${fmtData(b.ida)} + volta ${fmtData(b.volta)}, ${b.noites} noites)` : 'Melhor ida + volta: —',
+  ].join('\n');
 }
 
 export function montarResumo(state, config, quota, now = new Date(), limite = null) {
@@ -250,15 +226,6 @@ async function saldoSerpApi(apiKey, fetchImpl) {
     const d = await r.json();
     return d.total_searches_left ?? d.plan_searches_left ?? null;
   } catch { return null; }
-}
-
-function comparar(origem, snap, state) {
-  if (origem !== 'GRU' || !snap?.melhorTotal || !state.ultimo?.CWB?.melhorTotal) return null;
-  const sp = snap.melhorTotal.total, cwb = state.ultimo.CWB.melhorTotal.total;
-  const dif = cwb - sp;
-  return dif > 0
-    ? `💡 Saindo de Curitiba o melhor ida + volta está ${brl(cwb)}. Por São Paulo fica ${brl(dif)} mais barato, *sem contar* o voo Curitiba ⇄ São Paulo e a folga entre os voos.`
-    : `💡 Saindo de Curitiba o melhor ida + volta está ${brl(cwb)}, igual ou mais barato que por São Paulo.`;
 }
 
 // ---------- execução ----------
@@ -298,11 +265,11 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
   const oc = config.origens[origem];
   if (!oc) throw new Error(`Origem ${origem} não está no config.json`);
   const trechos = (arg('--trechos') || 'ambos').toLowerCase();
-  const direto = trechos === 'idavolta';
+  if (!['ida', 'volta', 'ambos'].includes(trechos)) throw new Error(`--trechos ${trechos} não existe (use ida, volta ou ambos)`);
   const buscaIda = trechos === 'ida' || trechos === 'ambos';
   const buscaVolta = trechos === 'volta' || trechos === 'ambos';
-  const porTrecho = state.combinado === false ? config.destinos.length : 1;
-  const precisa = direto ? config.destinos.length : (buscaIda ? porTrecho : 0) + (buscaVolta ? porTrecho : 0);
+  const porTrecho = config.destinos.length;
+  const precisa = (buscaIda ? porTrecho : 0) + (buscaVolta ? porTrecho : 0);
 
   // Ritmo do mês: não deixa gastar antes da hora (sobra margem para testes manuais).
   {
@@ -345,6 +312,11 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
   // Preços completos guardados: um trecho buscado agora + o outro da última busca.
   state.precos ??= {};
   const guardado = (state.precos[origem] ??= {});
+  // limpeza do que não existe mais (ida e volta direto e São Paulo)
+  delete guardado.rt; delete guardado.rt_quando; delete guardado.rt_noites; delete state.combinado;
+  delete state.precos.GRU; delete state.ultimo?.GRU; delete state.historico?.GRU;
+  if (state.ultimo?.[origem]) { delete state.ultimo[origem].idaVoltaDireto; delete state.ultimo[origem].idaVoltaDireto_quando; }
+  for (const k of Object.keys(state.alertados || {})) if (k.includes('|rt|') || k.startsWith('GRU|')) delete state.alertados[k];
 
   const avisarErro = async (e) => {
     log(`✖ Erro nas buscas: ${e.message}`);
@@ -356,64 +328,21 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
     save();
   };
 
-  // ---- Ida e volta direto (mesma reserva), duração fixa ----
-  if (direto) {
-    const noites = config.ida_e_volta?.noites || 13;
-    const alvo = oc.alvos.ida_e_volta || oc.alvos.total;
-    const rt = {};
-    const falhas = [];
-    // uma busca por cidade, cobrindo todos os dias de ida do período; se uma falhar, segue com a outra
-    for (const city of config.destinos) {
-      try { rt[city] = await calendario({ from: origem, to: city, start: config.ida.de, end: config.ida.ate, noites, ...ctx.api }); }
-      catch (e) {
-        if (/limite mensal|nenhuma chave/.test(e.message)) { await avisarErro(e); throw e; }
-        falhas.push(`${nome(city)}: ${e.message}`);
-        log(`✖ Ida e volta ${nome(origem)} ⇄ ${nome(city)}: ${e.message}`);
-      }
-    }
-    if (falhas.length === config.destinos.length) { const e = new Error(`ida e volta direto falhou: ${falhas.join(' | ')}`); await avisarErro(e); throw e; }
-    if (falhas.length) await avisarErro(new Error(`ida e volta direto só funcionou em parte (${falhas.join(' | ')})`));
-    for (const city of config.destinos) if (!rt[city] && guardado.rt?.[city]) rt[city] = guardado.rt[city]; // mantém o último resultado da cidade que falhou
-    guardado.rt = rt; guardado.rt_quando = now.toISOString(); guardado.rt_noites = noites;
-    const { novos, lista } = alertasIdaVolta({ origem, rt, alvo, state, realertar: config.realertar_se_cair ?? 100 });
-    state.ultimo ??= {};
-    (state.ultimo[origem] ??= { quando: now.toISOString(), idaTop: [], voltaTop: [], melhorTotal: null }).idaVoltaDireto = lista.slice(0, 5);
-    state.ultimo[origem].idaVoltaDireto_quando = now.toISOString();
-    // compara com comprar separado nas mesmas datas (preços guardados das buscas de só ida/só volta)
-    const separados = (x) => {
-      const a = guardado.ida?.[x.date], b = guardado.volta?.[x.volta];
-      return a && b ? a.price + b.price : null;
-    };
-    const msg = montarAlertaIdaVolta({ origem, novos, noites, separados });
-    log(`${nome(origem)} (ida e volta direto, ${noites} noites): ${lista.length} datas com preço. Mais barata: ${lista[0] ? `${brl(lista[0].price)} (${nome(lista[0].city)}, ${fmtData(lista[0].date)})` : '—'}. Buscas no mês: ${budget.usadas}/${budget.limite}.`);
-    if (msg) {
-      const promo = novos.some((x) => x.promo);
-      await send(msg, { title: `${promo ? '🔥 PROMOÇÃO' : 'Preço bom'} ida e volta: ${nome(origem)} ⇄ ${nome(novos[0].city)} ${brl(novos[0].price)}`, priority: promo ? 5 : 4, tags: promo ? 'rotating_light,airplane' : 'airplane', click: linkIdaVolta(origem, novos[0].city, novos[0].date, novos[0].volta) });
-    } else log('Nada abaixo do alvo (ou já avisado).');
-    if (env.GITHUB_STEP_SUMMARY) {
-      const linhas = [`## ${nome(origem)} · ida e volta direto (${noites} noites)`, '', `Ida entre ${fmtData(config.ida.de)} e ${fmtData(config.ida.ate)} · 5 mais baratas de cada cidade`, ''];
-      for (const city of config.destinos) {
-        const doCity = lista.filter((x) => x.city === city);
-        linhas.push(`### ${nome(city)}`);
-        if (!doCity.length) { linhas.push('', '_Sem resultados nesta busca._', ''); continue; }
-        const precos = doCity.map((x) => x.price);
-        linhas.push('', `${doCity.length} dias com preço · de ${brl(Math.min(...precos))} a ${brl(Math.max(...precos))}`, '', '| Ida | Volta | Preço |', '|---|---|---|',
-          ...doCity.slice(0, 5).map((x) => `| ${fmtData(x.date)} | ${fmtData(x.volta)} | ${brl(x.price)} |`), '');
-      }
-      linhas.push(`Buscas usadas no mês: ${budget.usadas}/${budget.limite}`);
-      fs.appendFileSync(env.GITHUB_STEP_SUMMARY, linhas.join('\n') + '\n');
-    }
-    await aviso80();
-    save();
-    return { origem, direto: true, lista, novos, msg };
-  }
+  const falhas = [];
   try {
-    if (buscaIda) { guardado.ida = await buscarPeriodo({ kind: 'ida', origem, destinos: config.destinos, start: config.ida.de, end: config.ida.ate, ctx }); guardado.ida_quando = now.toISOString(); }
-    if (buscaVolta) { guardado.volta = await buscarPeriodo({ kind: 'volta', origem, destinos: config.destinos, start: voltaDe, end: voltaAte, ctx }); guardado.volta_quando = now.toISOString(); }
+    if (buscaIda) {
+      const r = await buscarPeriodo({ kind: 'ida', origem, destinos: config.destinos, start: config.ida.de, end: config.ida.ate, ctx });
+      guardado.ida = r.melhor; guardado.ida_quando = now.toISOString(); falhas.push(...r.falhas.map((f) => `ida ${f}`));
+    }
+    if (buscaVolta) {
+      const r = await buscarPeriodo({ kind: 'volta', origem, destinos: config.destinos, start: voltaDe, end: voltaAte, ctx });
+      guardado.volta = r.melhor; guardado.volta_quando = now.toISOString(); falhas.push(...r.falhas.map((f) => `volta ${f}`));
+    }
   } catch (e) {
     await avisarErro(e);
     throw e;
   }
+  if (falhas.length) await avisarErro(new Error(`algumas cidades falharam, o resto foi buscado normalmente (${falhas.join(' | ')})`));
   const ida = guardado.ida || {};
   const volta = guardado.volta || {};
 
@@ -429,7 +358,6 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
     trechos,
   };
   state.ultimo ??= {};
-  if (state.ultimo[origem]?.idaVoltaDireto) { snap.idaVoltaDireto = state.ultimo[origem].idaVoltaDireto; snap.idaVoltaDireto_quando = state.ultimo[origem].idaVoltaDireto_quando; }
   state.ultimo[origem] = snap;
   state.historico ??= {};
   (state.historico[origem] ??= []).push({ quando: snap.quando, ida: snap.idaTop[0]?.price ?? null, volta: snap.voltaTop[0]?.price ?? null, total: snap.melhorTotal?.total ?? null });
@@ -437,7 +365,7 @@ export async function run({ argv = process.argv.slice(2), env = process.env, fet
   log(`${nome(origem)} (${trechos}): ${snap.dias_com_preco.ida} dias de ida e ${snap.dias_com_preco.volta} de volta com preço. Ida mín ${snap.idaTop[0] ? brl(snap.idaTop[0].price) : '—'}, volta mín ${snap.voltaTop[0] ? brl(snap.voltaTop[0].price) : '—'}, melhor total ${snap.melhorTotal ? brl(snap.melhorTotal.total) : '—'}. Buscas no mês: ${budget.usadas}/${budget.limite}.`);
 
   const novos = escolherAlertas({ origem, ida, volta, combos, alvos: oc.alvos, state, realertar: config.realertar_se_cair ?? 100 });
-  const msg = montarAlerta({ origem, novos, destinos: config.destinos, comparacao: comparar(origem, snap, state) });
+  const msg = montarAlerta({ origem, novos, destinos: config.destinos });
   if (msg) {
     const todos = [...novos.ida, ...novos.volta, ...novos.total];
     const promo = todos.some((x) => x.promo);

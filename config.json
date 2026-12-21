@@ -1,8 +1,9 @@
 {
-  "_comentario": "Edite este arquivo para mudar datas, alvos e limites. Valores em reais, por pessoa.",
+  "_comentario": "Edite este arquivo para mudar datas, alvos e limites. Valores em reais, por pessoa. Destinos: MAD = Madrid, BCN = Barcelona, PAR = Paris (CDG e Orly).",
   "destinos": [
     "MAD",
-    "BCN"
+    "BCN",
+    "PAR"
   ],
   "ida": {
     "de": "2027-09-25",
@@ -11,9 +12,6 @@
   "volta": {
     "dias_min": 11,
     "dias_max": 15
-  },
-  "ida_e_volta": {
-    "noites": 13
   },
   "adultos": 1,
   "origens": {
@@ -31,27 +29,6 @@
         "total": {
           "bom": 4300,
           "promo": 3800
-        },
-        "ida_e_volta": {
-          "bom": 4300,
-          "promo": 3800
-        }
-      }
-    },
-    "GRU": {
-      "nome": "São Paulo",
-      "alvos": {
-        "ida": {
-          "bom": 1800,
-          "promo": 1500
-        },
-        "volta": {
-          "bom": 1800,
-          "promo": 1500
-        },
-        "total": {
-          "bom": 3300,
-          "promo": 2900
         }
       }
     }

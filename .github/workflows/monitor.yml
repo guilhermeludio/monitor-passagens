@@ -2,12 +2,10 @@ name: Monitor de passagens
 
 on:
   schedule:
-    # Horários em UTC (Brasília = UTC-3). Só Curitiba.
+    # Horários em UTC (Brasília = UTC-3). Curitiba ⇄ Madrid, Barcelona e Paris (3 buscas por trecho).
     - cron: '40 11 * * *'   # 08:40 - só ida
     - cron: '0 12 * * *'    # 09:00 - só volta
     - cron: '10 15 * * *'   # 12:10 - só ida
-    - cron: '10 16 * * *'   # 13:10 - ida e volta direto (13 noites)
-    - cron: '10 20 * * *'   # 17:10 - só ida
     - cron: '40 23 * * *'   # 20:40 - só ida + só volta
   workflow_dispatch:
     inputs:
@@ -20,7 +18,6 @@ on:
           - so-ida
           - so-volta
           - so-ida-e-so-volta
-          - ida-e-volta-direto
           - resumo
 
 permissions:
@@ -50,13 +47,11 @@ jobs:
               so-ida)             echo "args=--origem CWB --trechos ida --forcar" >> "$GITHUB_OUTPUT" ;;
               so-volta)           echo "args=--origem CWB --trechos volta --forcar" >> "$GITHUB_OUTPUT" ;;
               so-ida-e-so-volta)  echo "args=--origem CWB --trechos ambos --forcar" >> "$GITHUB_OUTPUT" ;;
-              ida-e-volta-direto) echo "args=--origem CWB --trechos idavolta --forcar" >> "$GITHUB_OUTPUT" ;;
               resumo)         echo "args=--resumo" >> "$GITHUB_OUTPUT" ;;
             esac
           else
             case "${{ github.event.schedule }}" in
               '0 12 * * *')               echo "args=--origem CWB --trechos volta" >> "$GITHUB_OUTPUT" ;;
-              '10 16 * * *')              echo "args=--origem CWB --trechos idavolta" >> "$GITHUB_OUTPUT" ;;
               '40 23 * * *')              echo "args=--origem CWB --trechos ambos" >> "$GITHUB_OUTPUT" ;;
               *)                          echo "args=--origem CWB --trechos ida" >> "$GITHUB_OUTPUT" ;;
             esac
