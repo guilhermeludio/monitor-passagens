@@ -1,12 +1,12 @@
 {
-  "ultima_execucao": "2026-12-21T02:35:14.381Z",
+  "ultima_execucao": "2026-12-21T20:26:36.697Z",
   "uso": {
-    "2026-12": 69
+    "2026-12": 71
   },
   "combinado": false,
   "ultimo": {
     "CWB": {
-      "quando": "2026-12-21T02:35:14.381Z",
+      "quando": "2026-12-21T20:26:36.697Z",
       "idaTop": [
         {
           "date": "2027-10-16",
@@ -71,9 +71,9 @@
         "ida": 31,
         "volta": 35
       },
-      "ida_quando": "2026-12-21T02:35:14.381Z",
+      "ida_quando": "2026-12-21T20:26:36.697Z",
       "volta_quando": "2026-12-21T02:35:14.381Z",
-      "trechos": "ambos",
+      "trechos": "ida",
       "idaVoltaDireto": [
         {
           "city": "MAD",
@@ -248,6 +248,12 @@
         "ida": 2771,
         "volta": 3333,
         "total": 6104
+      },
+      {
+        "quando": "2026-12-21T20:26:36.697Z",
+        "ida": 2771,
+        "volta": 3333,
+        "total": 6104
       }
     ]
   },
@@ -411,16 +417,16 @@
           "city": "MAD"
         },
         "2027-09-28": {
-          "price": 3971,
-          "city": "BCN"
+          "price": 4195,
+          "city": "MAD"
         },
         "2027-09-29": {
           "price": 3861,
           "city": "MAD"
         },
         "2027-09-30": {
-          "price": 4447,
-          "city": "BCN"
+          "price": 4451,
+          "city": "MAD"
         },
         "2027-10-01": {
           "price": 3861,
@@ -439,7 +445,7 @@
           "city": "MAD"
         },
         "2027-10-05": {
-          "price": 3834,
+          "price": 4450,
           "city": "MAD"
         },
         "2027-10-06": {
@@ -447,16 +453,16 @@
           "city": "MAD"
         },
         "2027-10-07": {
-          "price": 4447,
-          "city": "BCN"
+          "price": 4487,
+          "city": "MAD"
         },
         "2027-10-08": {
           "price": 3861,
           "city": "MAD"
         },
         "2027-10-09": {
-          "price": 4447,
-          "city": "BCN"
+          "price": 4535,
+          "city": "MAD"
         },
         "2027-10-10": {
           "price": 4293,
@@ -467,7 +473,7 @@
           "city": "MAD"
         },
         "2027-10-12": {
-          "price": 4195,
+          "price": 4446,
           "city": "MAD"
         },
         "2027-10-13": {
@@ -475,8 +481,8 @@
           "city": "MAD"
         },
         "2027-10-14": {
-          "price": 3971,
-          "city": "BCN"
+          "price": 4451,
+          "city": "MAD"
         },
         "2027-10-15": {
           "price": 2776,
@@ -523,7 +529,7 @@
           "city": "MAD"
         }
       },
-      "ida_quando": "2026-12-21T02:35:14.381Z",
+      "ida_quando": "2026-12-21T20:26:36.697Z",
       "rt": {
         "MAD": {
           "2027-09-25": {
@@ -782,5 +788,6 @@
       "rt_noites": 13
     }
   },
-  "ultimo_erro_avisado": "2026-12-17"
+  "ultimo_erro_avisado": "2026-12-17",
+  "ultimo_resumo": "2026-12-21"
 }
